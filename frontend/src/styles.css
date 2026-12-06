@@ -345,7 +345,12 @@ select {
   cursor: pointer;
 }
 .who-btn:active { transform: scale(0.95); }
+.who-btn-filled { color: #fff; }
 .who { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Chores: assign mode */
+.assign-summary { display: flex; flex-direction: column; gap: 8px; }
+.assign-empty { width: 26px; height: 26px; border-radius: 50%; border: 2px dashed var(--border); flex-shrink: 0; }
 
 .progress { display: flex; flex-direction: column; gap: 6px; }
 .progress-text { font-size: 14px; color: var(--muted); }
@@ -425,9 +430,54 @@ select {
 
 /* ---------- meals ---------- */
 
-.meal-slot { align-items: center; }
-.meal-icon { font-size: 26px; width: 36px; text-align: center; }
-.slot-select { border: 0; padding: 2px 28px 2px 0; min-height: 30px; background-color: transparent; font-weight: 600; box-shadow: none !important; background-position: right 4px center; }
+.meal-icon { font-size: 26px; width: 36px; text-align: center; flex-shrink: 0; }
+
+/* A core meal and its components share one card. */
+.meal-group { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.slot-row { display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 64px; }
+.slot-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 11px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.slot-main:active { opacity: 0.6; }
+.slot-value { font-weight: 600; overflow-wrap: anywhere; }
+.slot-row.no-recipe .slot-value { color: var(--muted); font-weight: 500; }
+.slot-row.unplanned .meal-icon { opacity: 0.45; filter: grayscale(0.6); }
+.meal-components { list-style: none; margin: 0 0 0 50px; padding: 0; border-top: 1px solid var(--border); }
+.slot-component { min-height: 52px; padding-left: 0; }
+.slot-component + .slot-component { border-top: 1px solid var(--border); }
+.slot-component .slot-main { padding: 8px 0; }
+.component-bullet { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: color-mix(in srgb, var(--accent) 60%, transparent); }
+.slot-component.unplanned .component-bullet { background: var(--border); }
+
+/* Recipe picker sheet */
+.picker-row.selected { box-shadow: inset 0 0 0 2px var(--accent); }
+.pick-check { color: var(--accent); font-weight: 800; font-size: 18px; flex-shrink: 0; }
+.picker-clear { align-self: flex-start; padding: 0 4px; min-height: 36px; }
+.picker-empty { gap: 8px; align-items: center; padding: 8px 0; }
+.picker .empty { padding: 20px 0; }
+.kind-pill { flex-shrink: 0; }
+.kind-component { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+
+/* Customize meals */
+.layout-meal { gap: 6px; align-items: stretch; padding: 10px 10px 8px 12px; }
+.layout-meal > .btn { align-self: flex-start; }
+.layout-row { display: flex; align-items: center; gap: 6px; }
+.layout-row input { flex: 1; min-width: 0; }
+.layout-row .meal-icon { width: 30px; font-size: 22px; }
+.layout-components { list-style: none; margin: 0; padding: 0 0 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.layout-components .component-bullet { margin: 0 11px 0 5px; }
+.layout-buttons { display: flex; flex-shrink: 0; }
+.layout-buttons .icon-btn:disabled { opacity: 0.3; }
 
 .ingredient-head, .ingredient-row { display: grid; grid-template-columns: 54px 104px 1fr 30px; gap: 5px; align-items: center; }
 .ingredient-head { font-size: 12px; color: var(--muted); padding: 0 2px; }
@@ -435,10 +485,8 @@ select {
 .ingredient-row input, .ingredient-row select { padding: 9px 8px; }
 .ingredient-row select { padding-right: 24px; background-position: right 8px center; }
 
-.meal-slot.unplanned .slot-select { color: var(--muted); font-weight: 500; }
-.meal-slot.unplanned .meal-icon { opacity: 0.45; filter: grayscale(0.6); }
-.slot-select:disabled { opacity: 1; }
 .week-status { margin: -4px 0 0; font-size: 14px; }
+.week-status .btn { margin-right: -10px; }
 .card-center { align-items: center; text-align: center; }
 
 /* ---------- fun ---------- */
@@ -586,6 +634,7 @@ fieldset.field > legend { margin-bottom: 6px; }
 
 .card { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .card p { margin: 0; }
+.card > .field { align-self: stretch; }
 .card-title { font-size: 16px; }
 .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 

@@ -2,9 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { buildGroceryList, formatAmount, formatScale, groceryListText, type GroceryItem } from '../../../../shared/grocery';
+import { mealSlots, type MealSlotInfo } from '../../../../shared/meals';
 import {
-  MEAL_SLOT_LABELS,
-  MEAL_SLOTS,
   SCALE_MAX,
   SCALE_MIN,
   SCALE_STEP,
@@ -12,25 +11,27 @@ import {
   type GroceryWeek,
   type MealPlan,
   type MealScale,
-  type MealSlot,
 } from '../../../../shared/types';
-import { currentWeek, formatWeekRange, isWeekStart } from '../../../../shared/weeks';
+import { isWeekStart } from '../../../../shared/weeks';
 import { api } from '../../api';
 import { Empty, ErrorNote, Loading, PageHeader, Toast } from '../../components/ui';
+import { useMealLayout, useWeeks } from '../../hooks';
 import { ExtraEditor, useGroceryWeek } from './Extras';
-import { SLOT_ICONS } from './Meals';
+import { mealIcon } from './Meals';
 
 /** While you're at the store, pick up the other person's checks this often. */
 const SHOPPING_REFRESH_MS = 15_000;
 
 export function GroceryList() {
   const params = useParams();
-  const week = isWeekStart(params.week) ? params.week : currentWeek();
+  const weeks = useWeeks();
+  const week = isWeekStart(params.week) ? params.week : weeks.current;
   const queryClient = useQueryClient();
   const planKey = ['meals', week];
   const groceryKey = ['grocery', week];
   const plan = useQuery({ queryKey: planKey, queryFn: () => api.mealPlan(week) });
   const recipes = useQuery({ queryKey: ['recipes'], queryFn: api.recipes });
+  const layout = useMealLayout();
   const grocery = useGroceryWeek(week, { refetchInterval: SHOPPING_REFRESH_MS });
   const [toast, setToast] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -90,18 +91,27 @@ export function GroceryList() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: groceryKey }),
   });
 
-  const ready = plan.data && recipes.data && grocery.data;
-  const items = ready ? buildGroceryList(plan.data!.slots, recipes.data!, plan.data!.scale, grocery.data!.extras) : [];
+  const ready = plan.data && recipes.data && grocery.data && layout.data;
+  const slotList = layout.data ? mealSlots(layout.data) : [];
+  const items = ready
+    ? buildGroceryList(
+        plan.data!.slots,
+        recipes.data!,
+        plan.data!.scale,
+        grocery.data!.extras,
+        slotList.map((s) => s.id),
+      )
+    : [];
   const marks = grocery.data?.marks ?? {};
   const onList = items.filter((i) => marks[i.key] !== 'removed');
   const removed = items.filter((i) => marks[i.key] === 'removed');
   const checkedCount = onList.filter((i) => marks[i.key] === 'checked').length;
   const remaining = onList.length - checkedCount;
 
-  const title = `Grocery list · ${formatWeekRange(week)}`;
+  const title = `Grocery list · ${weeks.range(week)}`;
   const text = groceryListText(title, onList);
   const recipeById = new Map((recipes.data ?? []).map((r) => [r.id, r]));
-  const planned = plan.data ? MEAL_SLOTS.filter((s) => plan.data.slots[s] && recipeById.has(plan.data.slots[s]!)) : [];
+  const planned = plan.data ? slotList.filter((s) => plan.data.slots[s.id] && recipeById.has(plan.data.slots[s.id]!)) : [];
 
   function flash(message: string) {
     setToast(message);
@@ -125,10 +135,10 @@ export function GroceryList() {
     }
   }
 
-  function changeScale(slot: MealSlot, delta: number) {
-    const current = plan.data!.scale[slot];
+  function changeScale(slot: MealSlotInfo, delta: number) {
+    const current = plan.data!.scale[slot.id] ?? 1;
     const next = Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round((current + delta) / SCALE_STEP) * SCALE_STEP));
-    if (next !== current) saveScale.mutate({ ...plan.data!.scale, [slot]: next });
+    if (next !== current) saveScale.mutate({ ...plan.data!.scale, [slot.id]: next });
   }
 
   function removeItem(item: GroceryItem) {
@@ -136,16 +146,16 @@ export function GroceryList() {
     flash(`Removed ${item.name}`);
   }
 
-  const error = plan.error ?? recipes.error ?? grocery.error;
+  const error = plan.error ?? recipes.error ?? grocery.error ?? layout.error;
   return (
     <main className="page module-meals">
-      <PageHeader title="Grocery list" back={week === currentWeek() ? '/meals' : `/meals?week=${week}`} />
+      <PageHeader title="Grocery list" back={week === weeks.current ? '/meals' : `/meals?week=${week}`} />
       <p className="muted center">
-        Week of {formatWeekRange(week)}
+        Week of {weeks.range(week)}
         {onList.length > 0 && (remaining === 0 ? ' · All done ✓' : ` · ${remaining} of ${onList.length} left`)}
       </p>
 
-      {(plan.isLoading || recipes.isLoading || grocery.isLoading) && <Loading />}
+      {(plan.isLoading || recipes.isLoading || grocery.isLoading || layout.isLoading) && <Loading />}
       {error && <ErrorNote error={error} />}
       {setMark.error && <ErrorNote error={setMark.error} />}
       {ready && onList.length === 0 && (
@@ -236,21 +246,21 @@ export function GroceryList() {
           <p className="hint">Make more or less of a meal. The list above updates for both of you.</p>
           {saveScale.error && <ErrorNote error={saveScale.error} />}
           {planned.map((slot) => {
-            const scale = plan.data.scale[slot];
+            const scale = plan.data.scale[slot.id] ?? 1;
             return (
-              <div key={slot} className="portion-row">
+              <div key={slot.id} className="portion-row">
                 <span className="meal-icon" aria-hidden="true">
-                  {SLOT_ICONS[slot]}
+                  {mealIcon(slot.core.id)}
                 </span>
                 <div className="row-main">
-                  <span className="row-label">{MEAL_SLOT_LABELS[slot]}</span>
-                  <span className="row-title">{recipeById.get(plan.data.slots[slot]!)!.name}</span>
+                  <span className="row-label">{slot.label}</span>
+                  <span className="row-title">{recipeById.get(plan.data.slots[slot.id]!)!.name}</span>
                 </div>
                 <div className="stepper stepper-compact">
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={`Smaller ${MEAL_SLOT_LABELS[slot]} portion`}
+                    aria-label={`Smaller ${slot.label} portion`}
                     disabled={scale <= SCALE_MIN}
                     onClick={() => changeScale(slot, -SCALE_STEP)}
                   >
@@ -260,7 +270,7 @@ export function GroceryList() {
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={`Bigger ${MEAL_SLOT_LABELS[slot]} portion`}
+                    aria-label={`Bigger ${slot.label} portion`}
                     disabled={scale >= SCALE_MAX}
                     onClick={() => changeScale(slot, SCALE_STEP)}
                   >

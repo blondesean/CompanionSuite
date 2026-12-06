@@ -1,9 +1,15 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import type { HouseholdSettings } from '../../../shared/types';
+import { WEEKDAY_NAMES, type WeekStartDay } from '../../../shared/weeks';
 import { api } from '../api';
 import { useSession } from '../App';
-import { PageHeader } from '../components/ui';
+import { ErrorNote, PageHeader } from '../components/ui';
+import { rememberSettings, useWeeks } from '../hooks';
 import { currentSubscription, disablePush, enablePush, isStandalone, pushSupport } from '../push';
+
+/** Monday first, the way most calendars list them. */
+const WEEKDAY_ORDER: WeekStartDay[] = [1, 2, 3, 4, 5, 6, 0];
 
 export function Settings() {
   const { user, auth, signOut } = useSession();
@@ -26,6 +32,8 @@ export function Settings() {
         </button>
       </section>
 
+      <WeekSettings />
+
       <NotificationSettings />
 
       {!isStandalone() && (
@@ -44,6 +52,46 @@ export function Settings() {
         </section>
       )}
     </main>
+  );
+}
+
+function WeekSettings() {
+  const queryClient = useQueryClient();
+  const weeks = useWeeks();
+
+  const save = useMutation({
+    mutationFn: (weekStartDay: WeekStartDay) => api.saveSettings({ weekStartDay }),
+    onMutate: async (weekStartDay) => {
+      await queryClient.cancelQueries({ queryKey: ['settings'] });
+      const previous = queryClient.getQueryData<HouseholdSettings>(['settings']);
+      queryClient.setQueryData<HouseholdSettings>(['settings'], { ...previous, weekStartDay });
+      return { previous };
+    },
+    onError: (_e, _v, ctx) => ctx?.previous && queryClient.setQueryData(['settings'], ctx.previous),
+    onSuccess: (saved) => {
+      rememberSettings(saved);
+      queryClient.setQueryData(['settings'], saved);
+    },
+  });
+
+  return (
+    <section className="card">
+      <h2 className="card-title">Weeks</h2>
+      <label className="field">
+        <span>Week starts on</span>
+        <select value={weeks.startDay} onChange={(e) => save.mutate(Number(e.target.value) as WeekStartDay)}>
+          {WEEKDAY_ORDER.map((day) => (
+            <option key={day} value={day}>
+              {WEEKDAY_NAMES[day]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="hint">
+        Used for chores and meal plans, for both of you. This week is <strong>{weeks.range(weeks.current)}</strong>.
+      </p>
+      {save.error && <ErrorNote error={save.error} />}
+    </section>
   );
 }
 

@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { cadenceLabel, nextDueWeek } from '../../../../shared/chores';
 import type { Chore, ChoreInput } from '../../../../shared/types';
-import { addWeeks, currentWeek, formatDay, formatWeekRange } from '../../../../shared/weeks';
+import { addWeeks, formatDay } from '../../../../shared/weeks';
 import { api } from '../../api';
 import { Empty, ErrorNote, Loading, Sheet } from '../../components/ui';
+import { useWeeks } from '../../hooks';
 
 export function ChoreManage() {
   const query = useQuery({ queryKey: ['chores'], queryFn: api.chores });
+  const weeks = useWeeks();
   const [editing, setEditing] = useState<Chore | 'new' | null>(null);
 
   return (
@@ -33,7 +35,8 @@ export function ChoreManage() {
                 <span className="row-title">{chore.name}</span>
                 <span className="row-meta">
                   {cadenceLabel(chore.cadenceWeeks)}
-                  {chore.cadenceWeeks > 1 && ` · next due week of ${formatDay(nextDueWeek(chore, currentWeek()))}`}
+                  {chore.cadenceWeeks > 1 &&
+                    ` · next due week of ${formatDay(weeks.firstDay(nextDueWeek(chore, weeks.current)))}`}
                 </span>
               </div>
               <span className="chevron" aria-hidden="true">
@@ -50,7 +53,8 @@ export function ChoreManage() {
 
 function ChoreForm({ chore, onClose }: { chore: Chore | null; onClose(): void }) {
   const queryClient = useQueryClient();
-  const thisWeek = currentWeek();
+  const weeks = useWeeks();
+  const thisWeek = weeks.current;
   const [name, setName] = useState(chore?.name ?? '');
   const [cadence, setCadence] = useState(chore?.cadenceWeeks ?? 1);
   // For "every N weeks" the only real choice is which of the next N weeks it lands on.
@@ -126,7 +130,7 @@ function ChoreForm({ chore, onClose }: { chore: Chore | null; onClose(): void })
             <select value={weekOptions.includes(firstWeek) ? firstWeek : thisWeek} onChange={(e) => setFirstWeek(e.target.value)}>
               {weekOptions.map((w, i) => (
                 <option key={w} value={w}>
-                  {i === 0 ? 'This week' : i === 1 ? 'Next week' : `In ${i} weeks`} ({formatWeekRange(w)})
+                  {i === 0 ? 'This week' : i === 1 ? 'Next week' : `In ${i} weeks`} ({weeks.range(w)})
                 </option>
               ))}
             </select>

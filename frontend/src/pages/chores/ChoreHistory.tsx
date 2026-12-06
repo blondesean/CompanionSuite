@@ -1,14 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { addWeeks, currentWeek, formatDay, isISODate, weekStart } from '../../../../shared/weeks';
+import { addDays, addWeeks, formatDay, isISODate } from '../../../../shared/weeks';
 import { api } from '../../api';
 import { Empty, ErrorNote, Loading, MemberDot, useMembers } from '../../components/ui';
 import { formatDateTime } from '../../format';
+import { useWeeks } from '../../hooks';
 
 export function ChoreHistory() {
   const { members, name, color } = useMembers();
-  const [from, setFrom] = useState(() => addWeeks(currentWeek(), -7));
-  const [to, setTo] = useState(() => currentWeek());
+  const weeks = useWeeks();
+  // Week keys; until someone picks dates, the last 8 weeks up to this one.
+  const [fromPicked, setFrom] = useState<string | null>(null);
+  const [toPicked, setTo] = useState<string | null>(null);
+  const from = fromPicked ?? addWeeks(weeks.current, -7);
+  const to = toPicked ?? weeks.current;
   const [person, setPerson] = useState('');
   const [chore, setChore] = useState('');
 
@@ -23,7 +28,7 @@ export function ChoreHistory() {
   );
 
   const setWeek = (setter: (w: string) => void) => (value: string) => {
-    if (isISODate(value)) setter(weekStart(value));
+    if (isISODate(value)) setter(weeks.of(value));
   };
 
   return (
@@ -31,11 +36,16 @@ export function ChoreHistory() {
       <div className="filters">
         <label className="field field-compact">
           <span>From week of</span>
-          <input type="date" value={from} max={to} onChange={(e) => setWeek(setFrom)(e.target.value)} />
+          <input
+            type="date"
+            value={weeks.firstDay(from)}
+            max={addDays(weeks.firstDay(to), 6)}
+            onChange={(e) => setWeek(setFrom)(e.target.value)}
+          />
         </label>
         <label className="field field-compact">
           <span>To week of</span>
-          <input type="date" value={to} min={from} onChange={(e) => setWeek(setTo)(e.target.value)} />
+          <input type="date" value={weeks.firstDay(to)} min={weeks.firstDay(from)} onChange={(e) => setWeek(setTo)(e.target.value)} />
         </label>
         <label className="field field-compact">
           <span>Person</span>
@@ -94,7 +104,7 @@ export function ChoreHistory() {
             <tbody>
               {rows.map((c) => (
                 <tr key={`${c.week}-${c.choreId}`}>
-                  <td className="nowrap">{formatDay(c.week)}</td>
+                  <td className="nowrap">{formatDay(weeks.firstDay(c.week))}</td>
                   <td>{c.choreName}</td>
                   <td className="nowrap">
                     <span className="who">

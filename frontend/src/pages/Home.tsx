@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import type { Summary } from '../../../shared/types';
 import { formatCountdown } from '../../../shared/dates';
-import { currentWeek, localDate } from '../../../shared/weeks';
+import { localDate } from '../../../shared/weeks';
 import { api } from '../api';
 import { useSession } from '../App';
 import { firstName, greeting } from '../format';
+import { useWeeks } from '../hooks';
 
 interface Tile {
   to: string;
@@ -29,7 +30,7 @@ const TILES: Tile[] = [
     label: 'Meals',
     icon: '🍲',
     tone: 'meals',
-    status: (s) => ({ text: `${s.mealsPlanned}/4 planned` }),
+    status: (s) => ({ text: `${s.mealsPlanned}/${s.mealsTotal} planned` }),
   },
   {
     to: '/todo',
@@ -66,7 +67,7 @@ const GRID_SIZE = 9;
 
 export function Home() {
   const { user } = useSession();
-  const week = currentWeek();
+  const week = useWeeks().current;
   const day = localDate();
   const summary = useQuery({ queryKey: ['summary', week, day], queryFn: () => api.summary(week, day) });
   const today = new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });

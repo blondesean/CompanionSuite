@@ -1,13 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link, Outlet } from 'react-router';
 import { formatScale } from '../../../../shared/grocery';
-import { MEAL_SLOT_LABELS, MEAL_SLOTS, type MealPlan, type MealSlot, type MealSlots } from '../../../../shared/types';
+import { countPlanned, mealSlots, type MealSlotInfo } from '../../../../shared/meals';
+import type { MealPlan, MealSlots, Recipe } from '../../../../shared/types';
 import { api } from '../../api';
 import { ErrorNote, Loading, PageHeader, Tabs, WeekNav } from '../../components/ui';
-import { useWeekParam } from '../../hooks';
+import { useMealLayout, useWeekParam } from '../../hooks';
 import { ExtrasCard, useGroceryWeek } from './Extras';
+import { RecipePicker } from './RecipePicker';
 
-export const SLOT_ICONS: Record<MealSlot, string> = { breakfast: '🍳', lunch: '🥗', dinner: '🍝', filler: '🍎' };
+const MEAL_ICONS: Record<string, string> = { breakfast: '🍳', lunch: '🥗', dinner: '🍝', filler: '🍎' };
+
+/** Icon for a core meal: the original four keep theirs, added ones get a plate. */
+export const mealIcon = (coreId: string | undefined) => (coreId && MEAL_ICONS[coreId]) || '🍽️';
 
 export function MealsLayout() {
   return (
@@ -24,13 +30,21 @@ export function MealsLayout() {
   );
 }
 
+function plannedText(filled: number, total: number): string {
+  if (filled === 0) return 'Nothing planned yet';
+  if (filled === total) return total === 1 ? 'Meal planned ✓' : `All ${total} meals planned ✓`;
+  return `${filled} of ${total} meals planned`;
+}
+
 export function MealWeekView() {
   const [week, setWeek] = useWeekParam();
   const queryClient = useQueryClient();
   const key = ['meals', week];
   const plan = useQuery({ queryKey: key, queryFn: () => api.mealPlan(week) });
   const recipes = useQuery({ queryKey: ['recipes'], queryFn: api.recipes });
+  const layout = useMealLayout();
   const grocery = useGroceryWeek(week);
+  const [picking, setPicking] = useState<MealSlotInfo | null>(null);
 
   const save = useMutation({
     mutationFn: (slots: MealSlots) => api.saveMealPlan(week, slots),
@@ -47,12 +61,19 @@ export function MealWeekView() {
     },
   });
 
-  const loading = plan.isLoading || recipes.isLoading;
-  const error = plan.error ?? recipes.error;
+  const loading = plan.isLoading || recipes.isLoading || layout.isLoading;
+  const error = plan.error ?? recipes.error ?? layout.error;
   const slots = plan.data?.slots;
-  const filled = slots ? MEAL_SLOTS.filter((s) => slots[s]).length : 0;
   const recipeById = new Map((recipes.data ?? []).map((r) => [r.id, r]));
   const extraCount = grocery.data?.extras.length ?? 0;
+  const ready = slots && recipes.data && layout.data;
+  const filled = ready ? countPlanned(layout.data!, slots) : 0;
+
+  function pick(recipeId: string | null) {
+    if (!picking || !slots) return;
+    save.mutate({ ...slots, [picking.id]: recipeId });
+    setPicking(null);
+  }
 
   return (
     <>
@@ -61,52 +82,48 @@ export function MealWeekView() {
       {error && <ErrorNote error={error} />}
       {save.error && <ErrorNote error={save.error} />}
 
-      {slots && recipes.data && (
+      {ready && (
         <>
-          <p className="muted center week-status">
-            {filled === 0 ? 'Nothing planned yet' : filled === MEAL_SLOTS.length ? 'All 4 meals planned ✓' : `${filled} of 4 meals planned`}
-          </p>
+          <div className="toolbar week-status">
+            <p className="muted">{plannedText(filled, layout.data!.meals.length)}</p>
+            <Link to="/meals/layout" className="btn btn-small btn-ghost">
+              Customize meals
+            </Link>
+          </div>
           <ul className="list">
-            {MEAL_SLOTS.map((slot) => {
-              const recipe = slots[slot] ? recipeById.get(slots[slot]!) : undefined;
+            {layout.data!.meals.map((core) => {
+              const [coreSlot, ...componentSlots] = mealSlots({ meals: [core] });
+              const partsPlanned = componentSlots.some((s) => slots[s.id]);
               return (
-                <li key={slot} className={`row-item meal-slot${recipe ? '' : ' unplanned'}`}>
-                  <span className="meal-icon" aria-hidden="true">
-                    {SLOT_ICONS[slot]}
-                  </span>
-                  <label className="row-main">
-                    <span className="row-label">{MEAL_SLOT_LABELS[slot]}</span>
-                    <select
-                      className="slot-select"
-                      value={recipe ? recipe.id : ''}
-                      disabled={recipes.data.length === 0}
-                      onChange={(e) => save.mutate({ ...slots, [slot]: e.target.value || null })}
-                    >
-                      <option value="">Not planned</option>
-                      {recipes.data.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name}
-                        </option>
+                <li key={core.id} className="meal-group">
+                  <SlotRow
+                    slot={coreSlot}
+                    recipe={slots[core.id] ? recipeById.get(slots[core.id]!) : undefined}
+                    scale={plan.data!.scale[core.id] ?? 1}
+                    // A split meal can be planned through its parts alone.
+                    emptyText={componentSlots.length > 0 ? 'Whole meal (optional)' : undefined}
+                    planned={partsPlanned}
+                    onOpen={() => setPicking(coreSlot)}
+                  />
+                  {componentSlots.length > 0 && (
+                    <ul className="meal-components" aria-label={`${core.name} components`}>
+                      {componentSlots.map((slot) => (
+                        <SlotRow
+                          key={slot.id}
+                          slot={slot}
+                          recipe={slots[slot.id] ? recipeById.get(slots[slot.id]!) : undefined}
+                          scale={plan.data!.scale[slot.id] ?? 1}
+                          onOpen={() => setPicking(slot)}
+                        />
                       ))}
-                    </select>
-                    {recipe && (
-                      <span className="row-meta">
-                        {recipe.ingredients.length} ingredient{recipe.ingredients.length === 1 ? '' : 's'}
-                        {plan.data!.scale[slot] !== 1 && ` · ${formatScale(plan.data!.scale[slot])} portion`}
-                      </span>
-                    )}
-                  </label>
-                  {recipe && (
-                    <Link to={`/meals/recipes/${recipe.id}`} className="btn btn-small btn-ghost">
-                      View
-                    </Link>
+                    </ul>
                   )}
                 </li>
               );
             })}
           </ul>
 
-          {recipes.data.length === 0 && (
+          {recipes.data!.length === 0 && (
             <div className="card card-center">
               <p>Add your meal-prep recipes with their ingredients, then pick one for each meal.</p>
               <Link to="/meals/recipes/new" className="btn btn-primary">
@@ -122,10 +139,67 @@ export function MealWeekView() {
               🛒 Grocery list
             </Link>
           ) : (
-            recipes.data.length > 0 && <p className="hint center">Pick a meal or add an item to build a grocery list.</p>
+            recipes.data!.length > 0 && <p className="hint center">Pick a meal or add an item to build a grocery list.</p>
           )}
         </>
       )}
+
+      {picking && slots && recipes.data && (
+        <RecipePicker
+          slot={picking}
+          recipes={recipes.data}
+          selectedId={slots[picking.id] ?? null}
+          onPick={pick}
+          onClose={() => setPicking(null)}
+        />
+      )}
     </>
+  );
+}
+
+function SlotRow({
+  slot,
+  recipe,
+  scale,
+  emptyText = 'Not planned',
+  planned = false,
+  onOpen,
+}: {
+  slot: MealSlotInfo;
+  recipe: Recipe | undefined;
+  scale: number;
+  /** Shown when no recipe is picked. */
+  emptyText?: string;
+  /** Counts as planned without its own recipe (its components have some). */
+  planned?: boolean;
+  onOpen(): void;
+}) {
+  const isComponent = slot.component !== null;
+  const Item = isComponent ? 'li' : 'div';
+  return (
+    <Item className={`slot-row${recipe || planned ? '' : ' unplanned'}${recipe ? '' : ' no-recipe'}${isComponent ? ' slot-component' : ''}`}>
+      {isComponent ? (
+        <span className="component-bullet" aria-hidden="true" />
+      ) : (
+        <span className="meal-icon" aria-hidden="true">
+          {mealIcon(slot.core.id)}
+        </span>
+      )}
+      <button type="button" className="slot-main" onClick={onOpen} aria-label={`${slot.label}: ${recipe?.name ?? 'not planned'}. Change`}>
+        <span className="row-label">{slot.component?.name ?? slot.core.name}</span>
+        <span className="slot-value">{recipe ? recipe.name : emptyText}</span>
+        {recipe && (
+          <span className="row-meta">
+            {recipe.ingredients.length} ingredient{recipe.ingredients.length === 1 ? '' : 's'}
+            {scale !== 1 && ` · ${formatScale(scale)} portion`}
+          </span>
+        )}
+      </button>
+      {recipe && (
+        <Link to={`/meals/recipes/${recipe.id}`} className="btn btn-small btn-ghost">
+          View
+        </Link>
+      )}
+    </Item>
   );
 }

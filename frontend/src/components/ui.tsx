@@ -2,9 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link, NavLink } from 'react-router';
 import type { Member } from '../../../shared/types';
-import { addWeeks, currentWeek, formatWeekRange } from '../../../shared/weeks';
+import { addWeeks } from '../../../shared/weeks';
 import { api } from '../api';
 import { firstName } from '../format';
+import { useWeeks } from '../hooks';
 
 // ---------- members ----------
 
@@ -68,18 +69,19 @@ export function Tabs({ tabs }: { tabs: { to: string; label: string; end?: boolea
 }
 
 export function WeekNav({ week, onChange }: { week: string; onChange(week: string): void }) {
-  const isCurrent = week === currentWeek();
+  const weeks = useWeeks();
+  const isCurrent = week === weeks.current;
   return (
     <div className="week-nav">
       <button className="icon-btn" onClick={() => onChange(addWeeks(week, -1))} aria-label="Previous week">
         ‹
       </button>
       <div className="week-nav-label">
-        <strong>{formatWeekRange(week)}</strong>
+        <strong>{weeks.range(week)}</strong>
         {isCurrent ? (
           <span className="pill pill-accent">This week</span>
         ) : (
-          <button className="pill pill-link" onClick={() => onChange(currentWeek())}>
+          <button className="pill pill-link" onClick={() => onChange(weeks.current)}>
             Back to this week
           </button>
         )}

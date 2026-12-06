@@ -2,14 +2,18 @@ import { createHash } from 'node:crypto';
 import { buildChoreWeek, isChoreDue } from '../../shared/chores';
 import { REMINDER_MINUTES } from '../../shared/reminders';
 import { dateKind, nextOccurrence } from '../../shared/dates';
-import { defaultScale, groceryKey } from '../../shared/grocery';
+import { groceryKey } from '../../shared/grocery';
+import { countPlanned, DEFAULT_MEAL_LAYOUT, mealSlots } from '../../shared/meals';
 import {
   ALL_UNITS,
   DATE_KINDS,
   FUN_CATEGORIES,
-  MEAL_SLOT_LABELS,
-  MEAL_SLOTS,
+  MAX_COMPONENTS,
+  MAX_CORE_MEALS,
+  MEAL_NAME_MAX,
+  RECIPE_KINDS,
   type Chore,
+  type ChoreAssignment,
   type ChoreInput,
   type Completion,
   type DateKind,
@@ -21,17 +25,21 @@ import {
   type GroceryMark,
   type GroceryWeek,
   type ImportantDate,
+  type HouseholdSettings,
   type ImportantDateInput,
+  type MealLayout,
   type MealPlan,
+  type MealScale,
   type MealSlots,
   type Recipe,
   type RecipeInput,
+  type RecipeKind,
   type Summary,
   type TodoInput,
   type Unit,
   UNITS,
 } from '../../shared/types';
-import { addWeeks, currentWeek, isISODate, isWeekStart } from '../../shared/weeks';
+import { addWeeks, currentWeek, DEFAULT_WEEK_START, isISODate, isWeekStart, isWeekStartDay } from '../../shared/weeks';
 import {
   asObject,
   badRequest,
@@ -64,6 +72,27 @@ async function memberIds(deps: Deps): Promise<Set<string>> {
   return new Set((await deps.members()).map((m) => m.id));
 }
 
+// ---------- household settings ----------
+// One shared record per household, under SETTINGS. Both phones see the same.
+
+const SETTINGS_SK = 'household';
+const LAYOUT_SK = 'meal-layout';
+
+async function loadSettings(deps: Deps): Promise<HouseholdSettings> {
+  const saved = await deps.store.get<HouseholdSettings>('SETTINGS', SETTINGS_SK);
+  return { weekStartDay: saved && isWeekStartDay(saved.weekStartDay) ? saved.weekStartDay : DEFAULT_WEEK_START };
+}
+
+router.on('GET', '/settings', async ({ deps }) => loadSettings(deps));
+
+router.on('PUT', '/settings', async ({ body, deps }) => {
+  const o = asObject(body);
+  if (!isWeekStartDay(o.weekStartDay)) throw badRequest('weekStartDay must be 0 (Sunday) to 6 (Saturday)');
+  const settings: HouseholdSettings = { ...(await loadSettings(deps)), weekStartDay: o.weekStartDay };
+  await deps.store.put('SETTINGS', SETTINGS_SK, settings);
+  return settings;
+});
+
 // ---------- members & summary ----------
 
 router.on('GET', '/members', async ({ deps }) => (await deps.members()).sort(byName));
@@ -71,14 +100,15 @@ router.on('GET', '/members', async ({ deps }) => (await deps.members()).sort(byN
 router.on('GET', '/me', async ({ user }) => user);
 
 router.on('GET', '/summary', async ({ query, deps }): Promise<Summary> => {
-  const week = query.week ? weekParam(query.week) : currentWeek(deps.now());
+  const week = query.week ? weekParam(query.week) : currentWeek(deps.now(), (await loadSettings(deps)).weekStartDay);
   // The client says what day it is for them, so countdowns match their calendar.
   const today = isISODate(query.today) ? query.today : null;
-  const [chores, completions, todos, plan, fun, dates] = await Promise.all([
+  const [chores, completions, todos, plan, layout, fun, dates] = await Promise.all([
     deps.store.query<Chore>('CHORE'),
     deps.store.query<Completion>('COMPLETION', { beginsWith: `${week}#` }),
     deps.store.query<StoredTodo>('TODO'),
     deps.store.get<MealPlan>('MEALPLAN', week),
+    loadLayout(deps),
     deps.store.query<FunIdea>('FUN'),
     today ? deps.store.query<ImportantDate>('DATE') : Promise.resolve([]),
   ]);
@@ -94,7 +124,8 @@ router.on('GET', '/summary', async ({ query, deps }): Promise<Summary> => {
   return {
     choresDue: due.length,
     choresLeft: due.filter((c) => !done.has(c.id)).length,
-    mealsPlanned: plan ? MEAL_SLOTS.filter((s) => plan.slots[s]).length : 0,
+    mealsPlanned: plan ? countPlanned(layout, plan.slots) : 0,
+    mealsTotal: layout.meals.length,
     todosOpen: todos.length,
     todosOverdue: todos.filter((t) => t.dueAt && t.dueAt < now).length,
     funIdeas: fun.filter((f) => !f.doneOn).length,
@@ -138,12 +169,39 @@ router.on('DELETE', '/chores/:id', async ({ params, deps }) => {
 
 router.on('GET', '/chores/week/:week', async ({ params, deps }) => {
   const week = weekParam(params.week);
-  const [chores, completions] = await Promise.all([
+  const [chores, completions, assignments] = await Promise.all([
     deps.store.query<Chore>('CHORE'),
     // A year of history is plenty to find "who did it last time".
     deps.store.query<Completion>('COMPLETION', { gte: addWeeks(week, -52), lte: `${week}#${MAX_SUFFIX}` }),
+    deps.store.query<ChoreAssignment>('CHOREASSIGN', { beginsWith: `${week}#` }),
   ]);
-  return buildChoreWeek(chores.map(clean), week, completions.map(clean));
+  return buildChoreWeek(chores.map(clean), week, completions.map(clean), assignments.map(clean));
+});
+
+// Assignments say who's going to do a chore this week, before anyone does it.
+// Either person can set or change them. Stored under CHOREASSIGN, sk `${week}#${choreId}`.
+
+router.on('PUT', '/chores/:id/assignments/:week', async ({ params, body, user, deps }) => {
+  const week = weekParam(params.week);
+  const chore = await deps.store.get<Chore>('CHORE', params.id);
+  if (!chore) throw notFound('Chore');
+  const { assignedTo } = asObject(body);
+  if (typeof assignedTo !== 'string' || !(await memberIds(deps)).has(assignedTo)) {
+    throw badRequest('assignedTo must be a household member');
+  }
+  const assignment: ChoreAssignment = {
+    choreId: chore.id,
+    week,
+    assignedTo,
+    assignedBy: user.id,
+    assignedAt: deps.now().toISOString(),
+  };
+  await deps.store.put('CHOREASSIGN', `${week}#${chore.id}`, assignment);
+  return assignment;
+});
+
+router.on('DELETE', '/chores/:id/assignments/:week', async ({ params, deps }) => {
+  await deps.store.delete('CHOREASSIGN', `${weekParam(params.week)}#${params.id}`);
 });
 
 router.on('PUT', '/chores/:id/completions/:week', async ({ params, body, deps }) => {
@@ -170,7 +228,7 @@ router.on('DELETE', '/chores/:id/completions/:week', async ({ params, deps }) =>
 });
 
 router.on('GET', '/completions', async ({ query, deps }) => {
-  const to = query.to ? weekParam(query.to, 'to') : currentWeek(deps.now());
+  const to = query.to ? weekParam(query.to, 'to') : currentWeek(deps.now(), (await loadSettings(deps)).weekStartDay);
   const from = query.from ? weekParam(query.from, 'from') : addWeeks(to, -11);
   const items = await deps.store.query<Completion>('COMPLETION', {
     gte: from,
@@ -196,14 +254,23 @@ function parseRecipe(body: unknown): RecipeInput {
       unit: ing.unit as Unit,
     };
   });
+  if (o.kind != null && o.kind !== '' && !RECIPE_KIND_IDS.includes(o.kind as string)) {
+    throw badRequest('Recipe type must be core, component or none');
+  }
   return {
     name: str(o.name, 'Name', { min: 1, max: 100 }),
     ingredients,
     notes: o.notes == null ? '' : str(o.notes, 'Notes', { max: 10_000 }),
+    kind: o.kind ? (o.kind as RecipeKind) : null,
   };
 }
 
-router.on('GET', '/recipes', async ({ deps }) => (await deps.store.query<Recipe>('RECIPE')).map(clean).sort(byName));
+const RECIPE_KIND_IDS: readonly string[] = RECIPE_KINDS.map((k) => k.id);
+
+/** Recipes saved before tags existed have no `kind`. */
+const recipeOut = (r: Recipe) => ({ ...clean(r), kind: r.kind ?? null });
+
+router.on('GET', '/recipes', async ({ deps }) => (await deps.store.query<Recipe>('RECIPE')).map(recipeOut).sort(byName));
 
 router.on('POST', '/recipes', async ({ body, deps }) => {
   const now = deps.now().toISOString();
@@ -224,42 +291,117 @@ router.on('DELETE', '/recipes/:id', async ({ params, deps }) => {
   await deps.store.delete('RECIPE', params.id);
 });
 
-// ---------- meal plans ----------
+// ---------- meal layout ----------
+// The household's core meals (Breakfast, Dinner…) and their optional
+// components (Protein, Carb…). Every slot has an id; weekly plans store a
+// recipe per slot id. The default layout's ids match plans saved before
+// layouts existed, so those keep working.
 
-const emptySlots = (): MealSlots => ({ breakfast: null, lunch: null, dinner: null, filler: null });
+const SLOT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** Loads a week's plan; plans saved before portions existed get 1× everywhere. */
-async function loadPlan(deps: Deps, week: string): Promise<MealPlan> {
-  const plan = await deps.store.get<MealPlan>('MEALPLAN', week);
-  if (!plan) return { week, slots: emptySlots(), scale: defaultScale(), updatedAt: null, updatedBy: null };
-  return { ...clean(plan), scale: { ...defaultScale(), ...plan.scale } };
+async function loadLayout(deps: Deps): Promise<MealLayout> {
+  const saved = await deps.store.get<MealLayout>('SETTINGS', LAYOUT_SK);
+  return saved ? { meals: saved.meals } : structuredClone(DEFAULT_MEAL_LAYOUT);
 }
 
-router.on('GET', '/meals/:week', async ({ params, deps }) => loadPlan(deps, weekParam(params.week)));
+/** New core meals and components arrive without an id and get one here. */
+function parseLayout(body: unknown, deps: Deps): MealLayout {
+  const o = asObject(body);
+  if (!Array.isArray(o.meals)) throw badRequest('meals must be a list');
+  if (o.meals.length === 0) throw badRequest('Keep at least one core meal');
+  if (o.meals.length > MAX_CORE_MEALS) throw badRequest(`You can have at most ${MAX_CORE_MEALS} core meals`);
+
+  const seen = new Set<string>();
+  const takeId = (value: unknown, label: string): string => {
+    const id = value == null || value === '' ? deps.newId() : value;
+    if (typeof id !== 'string' || !SLOT_ID.test(id)) throw badRequest(`${label} has an invalid id`);
+    if (seen.has(id)) throw badRequest(`${label} has the same id as another meal`);
+    seen.add(id);
+    return id;
+  };
+
+  return {
+    meals: o.meals.map((raw, i) => {
+      const meal = asObject(raw);
+      const label = `Core meal ${i + 1}`;
+      const components = meal.components ?? [];
+      if (!Array.isArray(components)) throw badRequest(`${label}: components must be a list`);
+      if (components.length > MAX_COMPONENTS) {
+        throw badRequest(`${label} can have at most ${MAX_COMPONENTS} components`);
+      }
+      return {
+        id: takeId(meal.id, label),
+        name: str(meal.name, `${label} name`, { min: 1, max: MEAL_NAME_MAX }),
+        components: components.map((rawComponent, j) => {
+          const component = asObject(rawComponent);
+          const componentLabel = `${label}, component ${j + 1}`;
+          return {
+            id: takeId(component.id, componentLabel),
+            name: str(component.name, `${componentLabel} name`, { min: 1, max: MEAL_NAME_MAX }),
+          };
+        }),
+      };
+    }),
+  };
+}
+
+router.on('GET', '/meal-layout', async ({ deps }) => loadLayout(deps));
+
+router.on('PUT', '/meal-layout', async ({ body, deps }) => {
+  const layout = parseLayout(body, deps);
+  await deps.store.put('SETTINGS', LAYOUT_SK, layout);
+  return layout;
+});
+
+// ---------- meal plans ----------
+
+/**
+ * Loads a week's plan with a value for every slot in the layout. Slots with
+ * nothing saved are unplanned at 1×; slots no longer in the layout are left out.
+ */
+async function loadPlan(deps: Deps, week: string, layout: MealLayout): Promise<MealPlan> {
+  const saved = await deps.store.get<MealPlan>('MEALPLAN', week);
+  const slots: MealSlots = {};
+  const scale: MealScale = {};
+  for (const { id } of mealSlots(layout)) {
+    slots[id] = saved?.slots?.[id] ?? null;
+    scale[id] = saved?.scale?.[id] ?? 1;
+  }
+  return { week, slots, scale, updatedAt: saved?.updatedAt ?? null, updatedBy: saved?.updatedBy ?? null };
+}
+
+router.on('GET', '/meals/:week', async ({ params, deps }) =>
+  loadPlan(deps, weekParam(params.week), await loadLayout(deps)),
+);
 
 router.on('PUT', '/meals/:week', async ({ params, body, user, deps }) => {
   const week = weekParam(params.week);
   const o = asObject(body);
   const raw = asObject(o.slots);
-  const [previous, recipes] = await Promise.all([loadPlan(deps, week), deps.store.query<Recipe>('RECIPE')]);
+  const [layout, recipes] = await Promise.all([loadLayout(deps), deps.store.query<Recipe>('RECIPE')]);
+  const previous = await loadPlan(deps, week, layout);
   const recipeIds = new Set(recipes.map((r) => r.id));
+  const slotList = mealSlots(layout);
 
-  const slots = emptySlots();
-  for (const slot of MEAL_SLOTS) {
-    const value = raw[slot];
+  // Slots not in the layout are ignored (the other phone may have an older layout).
+  const slots: MealSlots = {};
+  for (const slot of slotList) {
+    const value = raw[slot.id];
+    slots[slot.id] = null;
     if (value == null || value === '') continue;
-    if (typeof value !== 'string' || !recipeIds.has(value)) throw badRequest(`Unknown recipe for ${slot}`);
-    slots[slot] = value;
+    if (typeof value !== 'string' || !recipeIds.has(value)) throw badRequest(`Unknown recipe for ${slot.label}`);
+    slots[slot.id] = value;
   }
 
   // Portions: use the ones sent, otherwise keep the old ones, except a slot
   // whose recipe changed starts over at 1×.
-  const scale = defaultScale();
+  const scale: MealScale = {};
   const rawScale = o.scale === undefined ? null : asObject(o.scale);
-  for (const slot of MEAL_SLOTS) {
-    if (!slots[slot]) continue; // unplanned slots stay 1×
-    if (rawScale) scale[slot] = num(rawScale[slot] ?? 1, `${MEAL_SLOT_LABELS[slot]} portion`, 0.25, 10);
-    else if (slots[slot] === previous.slots[slot]) scale[slot] = previous.scale[slot];
+  for (const slot of slotList) {
+    scale[slot.id] = 1;
+    if (!slots[slot.id]) continue; // unplanned slots stay 1×
+    if (rawScale) scale[slot.id] = num(rawScale[slot.id] ?? 1, `${slot.label} portion`, 0.25, 10);
+    else if (slots[slot.id] === previous.slots[slot.id]) scale[slot.id] = previous.scale[slot.id];
   }
 
   const plan: MealPlan = { week, slots, scale, updatedAt: deps.now().toISOString(), updatedBy: user.id };

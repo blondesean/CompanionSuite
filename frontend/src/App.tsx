@@ -11,6 +11,7 @@ import { FunDone, FunIdeas, FunLayout } from './pages/fun/Fun';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { GroceryList } from './pages/meals/GroceryList';
+import { MealLayoutEditor } from './pages/meals/MealLayoutEditor';
 import { MealsLayout, MealWeekView } from './pages/meals/Meals';
 import { RecipeEditor } from './pages/meals/RecipeEditor';
 import { RecipeList } from './pages/meals/Recipes';
@@ -65,6 +66,7 @@ export function App({ auth }: { auth: AuthClient }) {
           <Route index element={<MealWeekView />} />
           <Route path="recipes" element={<RecipeList />} />
         </Route>
+        <Route path="/meals/layout" element={<MealLayoutEditor />} />
         <Route path="/meals/recipes/:id" element={<RecipeEditor />} />
         <Route path="/meals/grocery/:week" element={<GroceryList />} />
 

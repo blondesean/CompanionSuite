@@ -1,4 +1,4 @@
-import type { Chore, ChoreWeek, Completion } from './types';
+import type { Chore, ChoreAssignment, ChoreWeek, Completion } from './types';
 import { addWeeks, weeksBetween } from './weeks';
 
 export function isChoreDue(chore: Pick<Chore, 'cadenceWeeks' | 'startWeek'>, week: string): boolean {
@@ -20,9 +20,15 @@ export function cadenceLabel(cadenceWeeks: number): string {
 
 /**
  * Builds the view for one week. `completions` should cover the week itself
- * plus enough earlier weeks to find each chore's previous completion.
+ * plus enough earlier weeks to find each chore's previous completion;
+ * `assignments` only needs the week itself.
  */
-export function buildChoreWeek(chores: Chore[], week: string, completions: Completion[]): ChoreWeek {
+export function buildChoreWeek(
+  chores: Chore[],
+  week: string,
+  completions: Completion[],
+  assignments: ChoreAssignment[] = [],
+): ChoreWeek {
   const byName = (a: Chore, b: Chore) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
   const due = chores
@@ -31,10 +37,11 @@ export function buildChoreWeek(chores: Chore[], week: string, completions: Compl
     .map((chore) => {
       const mine = completions.filter((c) => c.choreId === chore.id);
       const completion = mine.find((c) => c.week === week) ?? null;
+      const assignment = assignments.find((a) => a.choreId === chore.id && a.week === week) ?? null;
       const last =
         mine.filter((c) => c.week < week).sort((a, b) => (a.week < b.week ? 1 : a.week > b.week ? -1 : 0))[0] ??
         null;
-      return { chore, completion, last };
+      return { chore, completion, assignment, last };
     });
 
   const upcoming = chores

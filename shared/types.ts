@@ -1,5 +1,7 @@
 // Types shared by the frontend and the API.
 
+import type { WeekStartDay } from './weeks';
+
 export interface Member {
   id: string;
   name: string;
@@ -31,9 +33,20 @@ export interface Completion {
   completedAt: string;
 }
 
+/** Who's going to do a chore in a given week (set before it's done). */
+export interface ChoreAssignment {
+  choreId: string;
+  /** Monday (YYYY-MM-DD) key of the week. */
+  week: string;
+  assignedTo: string;
+  assignedBy: string;
+  assignedAt: string;
+}
+
 export interface ChoreWeekEntry {
   chore: Chore;
   completion: Completion | null;
+  assignment: ChoreAssignment | null;
   /** Most recent completion from an earlier week. */
   last: Completion | null;
 }
@@ -61,10 +74,18 @@ export interface Ingredient {
   unit: Unit;
 }
 
+/** Optional recipe tag: a whole meal, or one part of a meal (a protein, a side…). */
+export const RECIPE_KINDS = [
+  { id: 'core', label: 'Core meal', plural: 'Core meals' },
+  { id: 'component', label: 'Component', plural: 'Components' },
+] as const;
+export type RecipeKind = (typeof RECIPE_KINDS)[number]['id'];
+
 export interface RecipeInput {
   name: string;
   ingredients: Ingredient[];
   notes: string;
+  kind: RecipeKind | null;
 }
 
 export interface Recipe extends RecipeInput {
@@ -73,20 +94,38 @@ export interface Recipe extends RecipeInput {
   updatedAt: string;
 }
 
-export const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner', 'filler'] as const;
-export type MealSlot = (typeof MEAL_SLOTS)[number];
+/** One part of a core meal, like Protein or Veggie, with its own recipe each week. */
+export interface MealComponent {
+  id: string;
+  name: string;
+}
 
-export const MEAL_SLOT_LABELS: Record<MealSlot, string> = {
-  breakfast: 'Breakfast',
-  lunch: 'Lunch',
-  dinner: 'Dinner',
-  filler: 'Filler',
-};
+/** A meal you plan each week (Breakfast, Dinner…), optionally split into components. */
+export interface CoreMeal {
+  id: string;
+  name: string;
+  components: MealComponent[];
+}
 
-export type MealSlots = Record<MealSlot, string | null>;
+/** The household's list of core meals, shared by every week. */
+export interface MealLayout {
+  meals: CoreMeal[];
+}
+
+/** What the client sends to save a layout: new entries have no id yet. */
+export interface MealLayoutInput {
+  meals: { id?: string; name: string; components: { id?: string; name: string }[] }[];
+}
+
+export const MAX_CORE_MEALS = 12;
+export const MAX_COMPONENTS = 8;
+export const MEAL_NAME_MAX = 40;
+
+/** Recipe id per slot. Slots are core meals and components, keyed by their id. */
+export type MealSlots = Record<string, string | null>;
 
 /** Portion multiplier per slot (1 = the recipe as written). */
-export type MealScale = Record<MealSlot, number>;
+export type MealScale = Record<string, number>;
 export const SCALE_MIN = 0.5;
 export const SCALE_MAX = 5;
 export const SCALE_STEP = 0.5;
@@ -213,12 +252,21 @@ export interface ImportantDate extends ImportantDateInput {
   updatedAt: string;
 }
 
+// ---------- Household settings ----------
+
+export interface HouseholdSettings {
+  /** Weekday chores and meal plans start on (0 = Sunday … 6 = Saturday). */
+  weekStartDay: WeekStartDay;
+}
+
 // ---------- Home ----------
 
 export interface Summary {
   choresDue: number;
   choresLeft: number;
+  /** Core meals with something planned this week, out of mealsTotal. */
   mealsPlanned: number;
+  mealsTotal: number;
   todosOpen: number;
   todosOverdue: number;
   funIdeas: number;

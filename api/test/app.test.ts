@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type {
+  ChoreAssignment,
   ChoreWeek,
   Completion,
   ExtraItem,
   FunIdea,
   GroceryWeek,
+  HouseholdSettings,
   ImportantDate,
+  MealLayout,
   MealPlan,
   Recipe,
   Summary,
@@ -94,6 +97,32 @@ describe('chores', () => {
     expect(history[0].choreName).toBe('Dust');
   });
 
+  it('lets either person assign a chore for the week without completing it', async () => {
+    const vacuum = await ok<{ id: string }>('POST', '/chores', { name: 'Vacuum', cadenceWeeks: 1, startWeek: '2026-11-02' });
+    const assignment = await ok<ChoreAssignment>('PUT', `/chores/${vacuum.id}/assignments/2026-11-02`, { assignedTo: 'sean' }, PARTNER);
+    expect(assignment).toMatchObject({ assignedTo: 'sean', assignedBy: 'partner', week: '2026-11-02' });
+
+    let week = await ok<ChoreWeek>('GET', '/chores/week/2026-11-02');
+    expect(week.due[0]).toMatchObject({ completion: null, assignment: { assignedTo: 'sean' } });
+    expect((await ok<Summary>('GET', '/summary?week=2026-11-02')).choresLeft).toBe(1); // assigned isn't done
+
+    // Reassign, then it's only for that week.
+    await ok('PUT', `/chores/${vacuum.id}/assignments/2026-11-02`, { assignedTo: 'partner' });
+    expect((await ok<ChoreWeek>('GET', '/chores/week/2026-11-02')).due[0].assignment?.assignedTo).toBe('partner');
+    expect((await ok<ChoreWeek>('GET', '/chores/week/2026-11-09')).due[0].assignment).toBeNull();
+
+    // Completing keeps the assignment; clearing removes it.
+    await ok('PUT', `/chores/${vacuum.id}/completions/2026-11-02`, { completedBy: 'partner' });
+    week = await ok<ChoreWeek>('GET', '/chores/week/2026-11-02');
+    expect(week.due[0]).toMatchObject({ completion: { completedBy: 'partner' }, assignment: { assignedTo: 'partner' } });
+    await ok('DELETE', `/chores/${vacuum.id}/assignments/2026-11-02`);
+    expect((await ok<ChoreWeek>('GET', '/chores/week/2026-11-02')).due[0].assignment).toBeNull();
+
+    expect((await call('PUT', `/chores/${vacuum.id}/assignments/2026-11-02`, { assignedTo: 'stranger' })).status).toBe(400);
+    expect((await call('PUT', `/chores/${vacuum.id}/assignments/2026-11-03`, { assignedTo: 'sean' })).status).toBe(400);
+    expect((await call('PUT', '/chores/nope/assignments/2026-11-02', { assignedTo: 'sean' })).status).toBe(404);
+  });
+
   it('rejects bad input', async () => {
     expect((await call('POST', '/chores', { name: '', startWeek: '2026-11-02' })).status).toBe(400);
     expect((await call('POST', '/chores', { name: 'X', startWeek: '2026-11-03' })).status).toBe(400);
@@ -108,7 +137,100 @@ describe('chores', () => {
   });
 });
 
+describe('household settings', () => {
+  it('shares the week start day between both people', async () => {
+    expect(await ok<HouseholdSettings>('GET', '/settings')).toEqual({ weekStartDay: 1 });
+    expect(await ok<HouseholdSettings>('PUT', '/settings', { weekStartDay: 6 })).toEqual({ weekStartDay: 6 });
+    expect(await ok<HouseholdSettings>('GET', '/settings', undefined, PARTNER)).toEqual({ weekStartDay: 6 });
+
+    for (const bad of [7, -1, 1.5, '6', null]) {
+      expect((await call('PUT', '/settings', { weekStartDay: bad })).status).toBe(400);
+    }
+  });
+
+  it('uses the week start day when the client doesn’t name a week', async () => {
+    const chore = await ok<{ id: string }>('POST', '/chores', { name: 'Bins', cadenceWeeks: 1, startWeek: '2026-11-02' });
+    await ok('PUT', `/chores/${chore.id}/completions/2026-11-09`, { completedBy: 'sean' });
+    clock = new Date('2026-11-07T18:00:00Z'); // Saturday
+    expect((await ok<Summary>('GET', '/summary')).choresLeft).toBe(1); // Monday weeks: still Nov 2
+    await ok('PUT', '/settings', { weekStartDay: 6 });
+    expect((await ok<Summary>('GET', '/summary')).choresLeft).toBe(0); // Saturday weeks: Nov 9 has begun
+  });
+});
+
 describe('meals', () => {
+  it('tags recipes as core meals or components', async () => {
+    const lasagna = await ok<Recipe>('POST', '/recipes', { name: 'Lasagna', ingredients: [], kind: 'core' });
+    const rice = await ok<Recipe>('POST', '/recipes', { name: 'Rice', ingredients: [], kind: 'component' });
+    const plain = await ok<Recipe>('POST', '/recipes', { name: 'Soup', ingredients: [] });
+    expect([lasagna.kind, rice.kind, plain.kind]).toEqual(['core', 'component', null]);
+
+    expect((await ok<Recipe>('PUT', `/recipes/${lasagna.id}`, { ...lasagna, kind: null })).kind).toBeNull();
+    expect((await call('POST', '/recipes', { name: 'X', ingredients: [], kind: 'side' })).status).toBe(400);
+
+    // Recipes saved before tags existed come back untagged.
+    await deps.store.put('RECIPE', 'old', { id: 'old', name: 'Old', ingredients: [], notes: '', createdAt: '', updatedAt: '' });
+    expect((await ok<Recipe[]>('GET', '/recipes')).find((r) => r.id === 'old')!.kind).toBeNull();
+  });
+
+  it('customizes core meals and plans components', async () => {
+    const layout = await ok<MealLayout>('GET', '/meal-layout');
+    expect(layout.meals.map((m) => m.name)).toEqual(['Breakfast', 'Lunch', 'Dinner', 'Filler']);
+
+    const chili = await ok<Recipe>('POST', '/recipes', { name: 'Chili', ingredients: [] });
+    const thighs = await ok<Recipe>('POST', '/recipes', { name: 'Chicken thighs', ingredients: [], kind: 'component' });
+    await ok('PUT', '/meals/2026-11-02', { slots: { lunch: chili.id, filler: chili.id } });
+
+    // Rename Filler, drop Lunch, split Dinner into components, add a Snack.
+    const saved = await ok<MealLayout>('PUT', '/meal-layout', {
+      meals: [
+        { id: 'breakfast', name: 'Breakfast', components: [] },
+        { id: 'dinner', name: 'Dinner', components: [{ name: 'Protein' }, { name: 'Carb' }] },
+        { id: 'filler', name: 'Snacks', components: [] },
+        { name: 'Dessert', components: [] },
+      ],
+    });
+    expect(saved.meals.map((m) => m.name)).toEqual(['Breakfast', 'Dinner', 'Snacks', 'Dessert']);
+    const [protein, carb] = saved.meals[1].components;
+    expect(protein.id).toBeTruthy();
+    expect(carb.id).not.toBe(protein.id);
+    expect(await ok<MealLayout>('GET', '/meal-layout', undefined, PARTNER)).toEqual(saved);
+
+    // The renamed meal keeps its recipe; the removed one drops out.
+    let plan = await ok<MealPlan>('GET', '/meals/2026-11-02');
+    expect(plan.slots).toEqual({
+      breakfast: null,
+      dinner: null,
+      [protein.id]: null,
+      [carb.id]: null,
+      filler: chili.id,
+      [saved.meals[3].id]: null,
+    });
+
+    plan = await ok<MealPlan>('PUT', '/meals/2026-11-02', {
+      slots: { ...plan.slots, [protein.id]: thighs.id, lunch: chili.id }, // lunch is ignored now
+      scale: { [protein.id]: 2 },
+    });
+    expect(plan.slots[protein.id]).toBe(thighs.id);
+    expect(plan.slots).not.toHaveProperty('lunch');
+    expect(plan.scale[protein.id]).toBe(2);
+    expect(await ok<Summary>('GET', '/summary?week=2026-11-02')).toMatchObject({ mealsPlanned: 2, mealsTotal: 4 });
+  });
+
+  it('validates meal layouts', async () => {
+    const meal = (name: string, extra = {}) => ({ name, components: [], ...extra });
+    const bad = async (meals: unknown) => (await call('PUT', '/meal-layout', { meals })).status;
+    expect(await bad([])).toBe(400);
+    expect(await bad([meal('')])).toBe(400);
+    expect(await bad([meal('X'.repeat(41))])).toBe(400);
+    expect(await bad(Array.from({ length: 13 }, (_, i) => meal(`Meal ${i}`)))).toBe(400);
+    expect(await bad([meal('A', { id: 'same' }), meal('B', { id: 'same' })])).toBe(400);
+    expect(await bad([meal('A', { id: 'has space' })])).toBe(400);
+    expect(await bad([meal('A', { components: [{ name: '' }] })])).toBe(400);
+    expect(await bad([meal('A', { components: Array.from({ length: 9 }, (_, i) => ({ name: `C${i}` })) })])).toBe(400);
+    expect(await bad('nope')).toBe(400);
+  });
+
   it('still accepts recipes saved with older units', async () => {
     const legacy = await ok<Recipe>('POST', '/recipes', {
       name: 'Old favorite',

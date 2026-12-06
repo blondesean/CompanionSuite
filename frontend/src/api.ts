@@ -1,5 +1,6 @@
 import type {
   Chore,
+  ChoreAssignment,
   ChoreInput,
   ChoreWeek,
   Completion,
@@ -9,8 +10,11 @@ import type {
   FunIdeaInput,
   GroceryMark,
   GroceryWeek,
+  HouseholdSettings,
   ImportantDate,
   ImportantDateInput,
+  MealLayout,
+  MealLayoutInput,
   MealPlan,
   MealScale,
   MealSlots,
@@ -65,6 +69,8 @@ export const api = {
   devMembers: async (): Promise<User[]> => (await fetch('/api/dev/members')).json(),
   members: () => request<Member[]>('GET', '/members'),
   summary: (week: string, today: string) => request<Summary>('GET', `/summary?week=${week}&today=${today}`),
+  settings: () => request<HouseholdSettings>('GET', '/settings'),
+  saveSettings: (settings: HouseholdSettings) => request<HouseholdSettings>('PUT', '/settings', settings),
 
   chores: () => request<Chore[]>('GET', '/chores'),
   createChore: (input: ChoreInput) => request<Chore>('POST', '/chores', input),
@@ -74,12 +80,17 @@ export const api = {
   completeChore: (id: string, week: string, completedBy: string) =>
     request<Completion>('PUT', `/chores/${enc(id)}/completions/${week}`, { completedBy }),
   uncompleteChore: (id: string, week: string) => request<void>('DELETE', `/chores/${enc(id)}/completions/${week}`),
+  assignChore: (id: string, week: string, assignedTo: string) =>
+    request<ChoreAssignment>('PUT', `/chores/${enc(id)}/assignments/${week}`, { assignedTo }),
+  unassignChore: (id: string, week: string) => request<void>('DELETE', `/chores/${enc(id)}/assignments/${week}`),
   completions: (from: string, to: string) => request<Completion[]>('GET', `/completions?from=${from}&to=${to}`),
 
   recipes: () => request<Recipe[]>('GET', '/recipes'),
   createRecipe: (input: RecipeInput) => request<Recipe>('POST', '/recipes', input),
   updateRecipe: (id: string, input: RecipeInput) => request<Recipe>('PUT', `/recipes/${enc(id)}`, input),
   deleteRecipe: (id: string) => request<void>('DELETE', `/recipes/${enc(id)}`),
+  mealLayout: () => request<MealLayout>('GET', '/meal-layout'),
+  saveMealLayout: (input: MealLayoutInput) => request<MealLayout>('PUT', '/meal-layout', input),
   mealPlan: (week: string) => request<MealPlan>('GET', `/meals/${week}`),
   saveMealPlan: (week: string, slots: MealSlots, scale?: MealScale) =>
     request<MealPlan>('PUT', `/meals/${week}`, { slots, scale }),

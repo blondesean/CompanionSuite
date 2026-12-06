@@ -2,9 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { buildChoreWeek, isChoreDue, nextDueWeek } from '../../shared/chores';
 import { formatCountdown, nextOccurrence, sortDates, yearsLabel } from '../../shared/dates';
 import { buildGroceryList, formatAmount, formatQuantity, groceryKey, parseQuantity } from '../../shared/grocery';
+import { countPlanned, DEFAULT_MEAL_LAYOUT, filterRecipes, mealSlots } from '../../shared/meals';
 import { plannedReminders, reminderBody, reminderRecipients } from '../../shared/reminders';
-import type { Chore, Recipe } from '../../shared/types';
-import { addWeeks, formatWeekRange, isWeekStart, weekStart, weeksBetween } from '../../shared/weeks';
+import type { Chore, MealLayout, Recipe } from '../../shared/types';
+import {
+  addDays,
+  addWeeks,
+  currentWeek,
+  formatWeekRange,
+  isWeekStart,
+  weekFirstDay,
+  weekOf,
+  weekStart,
+  weeksBetween,
+} from '../../shared/weeks';
 
 describe('weeks', () => {
   it('finds the Monday of any date', () => {
@@ -31,6 +42,28 @@ describe('weeks', () => {
   it('formats week ranges', () => {
     expect(formatWeekRange('2026-11-02')).toBe('Nov 2 – 8');
     expect(formatWeekRange('2026-10-26')).toBe('Oct 26 – Nov 1');
+  });
+
+  it('starts weeks on the household’s chosen day without moving week keys', () => {
+    // Saturday: the week keyed 2026-12-07 (a Monday) runs Sat Dec 5 – Fri Dec 11.
+    expect(weekFirstDay('2026-12-07', 6)).toBe('2026-12-05');
+    expect(formatWeekRange('2026-12-07', 6)).toBe('Dec 5 – 11');
+    expect(weekOf('2026-12-04', 6)).toBe('2026-11-30'); // Friday is still the week before
+    expect(weekOf('2026-12-05', 6)).toBe('2026-12-07'); // Saturday starts the new week
+    expect(weekOf('2026-12-11', 6)).toBe('2026-12-07');
+    expect(currentWeek(new Date(2026, 11, 5, 9), 6)).toBe('2026-12-07');
+    expect(currentWeek(new Date(2026, 11, 5, 9))).toBe('2026-11-30'); // Monday weeks
+
+    // The chosen weekday nearest the Monday: Sunday before, Thursday after, Friday before.
+    expect(formatWeekRange('2026-12-07', 0)).toBe('Dec 6 – 12');
+    expect(formatWeekRange('2026-12-07', 4)).toBe('Dec 10 – 16');
+    expect(formatWeekRange('2026-12-07', 5)).toBe('Dec 4 – 10');
+
+    // Every day of a week maps back to its key, whatever day weeks start on.
+    for (const day of [0, 1, 2, 3, 4, 5, 6] as const) {
+      const first = weekFirstDay('2026-12-07', day);
+      for (let i = 0; i < 7; i++) expect(weekOf(addDays(first, i), day)).toBe('2026-12-07');
+    }
   });
 });
 
@@ -77,12 +110,75 @@ describe('chore schedule', () => {
     expect(view.due.find((d) => d.chore.id === 'b')!.last).toBeNull();
     expect(view.upcoming).toEqual([{ chore: chores[2], nextWeek: '2026-11-30' }]);
   });
+
+  it('attaches this week’s assignments only', () => {
+    const chores: Chore[] = [
+      { id: 'a', name: 'Vacuum', cadenceWeeks: 1, startWeek: '2026-10-05', createdAt: '' },
+      { id: 'b', name: 'Bathroom', cadenceWeeks: 1, startWeek: '2026-10-05', createdAt: '' },
+    ];
+    const assign = (choreId: string, week: string, assignedTo: string) => ({
+      choreId,
+      week,
+      assignedTo,
+      assignedBy: 'sean',
+      assignedAt: '',
+    });
+    const view = buildChoreWeek(chores, '2026-11-09', [], [assign('a', '2026-11-09', 'partner'), assign('b', '2026-11-02', 'sean')]);
+    expect(view.due.find((d) => d.chore.id === 'a')!.assignment?.assignedTo).toBe('partner');
+    expect(view.due.find((d) => d.chore.id === 'b')!.assignment).toBeNull();
+  });
+});
+
+describe('meal layout', () => {
+  const layout: MealLayout = {
+    meals: [
+      { id: 'breakfast', name: 'Breakfast', components: [] },
+      {
+        id: 'dinner',
+        name: 'Dinner',
+        components: [
+          { id: 'protein', name: 'Protein' },
+          { id: 'veg', name: 'Veggie' },
+        ],
+      },
+    ],
+  };
+
+  it('lists slots in order: each core meal, then its components', () => {
+    expect(mealSlots(layout).map((s) => [s.id, s.label, s.kind])).toEqual([
+      ['breakfast', 'Breakfast', 'core'],
+      ['dinner', 'Dinner', 'core'],
+      ['protein', 'Dinner · Protein', 'component'],
+      ['veg', 'Dinner · Veggie', 'component'],
+    ]);
+    expect(mealSlots(DEFAULT_MEAL_LAYOUT).map((s) => s.id)).toEqual(['breakfast', 'lunch', 'dinner', 'filler']);
+  });
+
+  it('counts a core meal as planned when it or any component has a recipe', () => {
+    expect(countPlanned(layout, {})).toBe(0);
+    expect(countPlanned(layout, { protein: 'r1' })).toBe(1);
+    expect(countPlanned(layout, { breakfast: 'r2', dinner: 'r3', lunch: 'r4' })).toBe(2); // lunch isn't in the layout
+  });
+
+  it('filters recipes by tag and search text', () => {
+    const base = { ingredients: [], notes: '', createdAt: '', updatedAt: '' };
+    const recipes: Recipe[] = [
+      { ...base, id: '1', name: 'Lasagna', kind: 'core' },
+      { ...base, id: '2', name: 'Chicken thighs', kind: 'component' },
+      { ...base, id: '3', name: 'Rice', kind: null, ingredients: [{ name: 'Jasmine rice', quantity: 1, unit: 'package' }] },
+    ];
+    expect(filterRecipes(recipes, null).map((r) => r.id)).toEqual(['1', '2', '3']);
+    expect(filterRecipes(recipes, 'core').map((r) => r.id)).toEqual(['1']);
+    expect(filterRecipes(recipes, 'component').map((r) => r.id)).toEqual(['2']);
+    expect(filterRecipes(recipes, null, 'jasmine').map((r) => r.id)).toEqual(['3']);
+  });
 });
 
 describe('grocery list', () => {
   const recipe = (id: string, name: string, ingredients: Recipe['ingredients']): Recipe => ({
     id,
     name,
+    kind: null,
     ingredients,
     notes: '',
     createdAt: '',
@@ -143,6 +239,24 @@ describe('grocery list', () => {
     expect(list.find((i) => i.name === 'Onion')!.recipes).toEqual(['Bowls', 'Chili 1½×']);
   });
 
+  it('includes component slots and only the slots it is given', () => {
+    const shop = [
+      recipe('thighs', 'Chicken thighs', [{ name: 'Chicken thighs', quantity: 2, unit: 'lb' }]),
+      recipe('rice', 'Rice', [{ name: 'Rice', quantity: 1, unit: 'package' }]),
+    ];
+    const list = buildGroceryList(
+      { protein: 'thighs', carb: 'rice', lunch: 'rice' },
+      shop,
+      { protein: 2 }, // carb has no portion saved: 1×
+      [],
+      ['dinner', 'protein', 'carb'], // lunch was removed from the layout
+    );
+    expect(list.map((i) => `${i.name}:${i.quantity}${i.unit}:${i.recipes.join('+')}`)).toEqual([
+      'Chicken thighs:4lb:Chicken thighs 2×',
+      'Rice:1package:Rice',
+    ]);
+  });
+
   it('pluralizes units for amounts over one', () => {
     expect(formatAmount(1.5, 'lb')).toBe('1½ lbs');
     expect(formatAmount(1, 'lb')).toBe('1 lb');
@@ -199,6 +313,7 @@ describe('grocery extras', () => {
     const recipe: Recipe = {
       id: 'r1',
       name: 'Omelette',
+      kind: null,
       notes: '',
       createdAt: '',
       updatedAt: '',

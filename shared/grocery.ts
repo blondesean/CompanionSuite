@@ -1,4 +1,4 @@
-import { MEAL_SLOTS, type ExtraItemInput, type MealScale, type MealSlots, type Recipe } from './types';
+import type { ExtraItemInput, MealScale, MealSlots, Recipe } from './types';
 
 export interface GroceryItem {
   /** Stable id for the line (see groceryKey), used for check/remove marks. */
@@ -22,8 +22,6 @@ export function groceryKey(name: string, unit: string): string {
 /** Units you can only buy whole, so totals round up (1½ cans → 2 cans). */
 const WHOLE_UNITS = new Set(['each', 'can', 'package']);
 
-export const defaultScale = (): MealScale => ({ breakfast: 1, lunch: 1, dinner: 1, filler: 1 });
-
 export function formatScale(scale: number): string {
   return `${formatQuantity(scale)}×`;
 }
@@ -33,12 +31,16 @@ export function formatScale(scale: number): string {
  * slot's portion size, plus the week's à la carte items. Lines merge when the
  * name (ignoring case/whitespace) and unit match; different units stay on
  * separate lines. Sorted alphabetically by name.
+ *
+ * `slotIds` lists the slots to include, in order (the meal layout's slots);
+ * slots missing a portion size count as 1×.
  */
 export function buildGroceryList(
   slots: MealSlots,
   recipes: Recipe[],
-  scale: MealScale = defaultScale(),
+  scale: MealScale = {},
   extras: ExtraItemInput[] = [],
+  slotIds: string[] = Object.keys(slots),
 ): GroceryItem[] {
   const recipesById = new Map(recipes.map((r) => [r.id, r]));
   const items = new Map<string, GroceryItem>();
@@ -56,7 +58,7 @@ export function buildGroceryList(
     }
   }
 
-  for (const slot of MEAL_SLOTS) {
+  for (const slot of slotIds) {
     const recipeId = slots[slot];
     const recipe = recipeId ? recipesById.get(recipeId) : undefined;
     if (!recipe) continue;

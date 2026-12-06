@@ -2,7 +2,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { formatQuantity, parseQuantity } from '../../../../shared/grocery';
-import { UNIT_LABELS, UNITS, type Ingredient, type Recipe, type RecipeInput, type Unit } from '../../../../shared/types';
+import {
+  RECIPE_KINDS,
+  UNIT_LABELS,
+  UNITS,
+  type Ingredient,
+  type Recipe,
+  type RecipeInput,
+  type RecipeKind,
+  type Unit,
+} from '../../../../shared/types';
 import { api } from '../../api';
 import { ErrorNote, Loading, PageHeader } from '../../components/ui';
 
@@ -53,6 +62,7 @@ function RecipeForm({ recipe, allRecipes }: { recipe: Recipe | null; allRecipes:
     recipe && recipe.ingredients.length ? recipe.ingredients.map(toRow) : [blankRow(), blankRow(), blankRow()],
   );
   const [notes, setNotes] = useState(recipe?.notes ?? '');
+  const [kind, setKind] = useState<RecipeKind | null>(recipe?.kind ?? null);
   const [formError, setFormError] = useState<string | null>(null);
   const focusKey = useRef<number | null>(null);
 
@@ -99,7 +109,7 @@ function RecipeForm({ recipe, allRecipes }: { recipe: Recipe | null; allRecipes:
       if (quantity === null) return setFormError(`Check the amount for “${ingName}” (e.g. 2, 1.5 or 1/2).`);
       ingredients.push({ name: ingName, quantity, unit: row.unit });
     }
-    save.mutate({ name, ingredients, notes });
+    save.mutate({ name, ingredients, notes, kind });
   }
 
   return (
@@ -108,6 +118,27 @@ function RecipeForm({ recipe, allRecipes }: { recipe: Recipe | null; allRecipes:
         <span>Recipe name</span>
         <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} placeholder="e.g. Turkey chili" />
       </label>
+
+      <div className="field">
+        <span id="recipe-kind-label">Type (optional)</span>
+        <div className="segmented" role="group" aria-labelledby="recipe-kind-label">
+          <button type="button" className={kind === null ? 'active' : ''} aria-pressed={kind === null} onClick={() => setKind(null)}>
+            None
+          </button>
+          {RECIPE_KINDS.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              className={kind === k.id ? 'active' : ''}
+              aria-pressed={kind === k.id}
+              onClick={() => setKind(k.id)}
+            >
+              {k.label}
+            </button>
+          ))}
+        </div>
+        <p className="hint">A core meal is a whole meal; a component is one part, like a protein or a side. Used to filter recipes when you plan.</p>
+      </div>
 
       <fieldset className="field">
         <legend>Ingredients</legend>
