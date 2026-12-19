@@ -13,6 +13,7 @@ import type {
   HouseholdSettings,
   ImportantDate,
   ImportantDateInput,
+  MealCook,
   MealLayout,
   MealLayoutInput,
   MealPlan,
@@ -94,6 +95,9 @@ export const api = {
   mealPlan: (week: string) => request<MealPlan>('GET', `/meals/${week}`),
   saveMealPlan: (week: string, slots: MealSlots, scale?: MealScale) =>
     request<MealPlan>('PUT', `/meals/${week}`, { slots, scale }),
+  assignCook: (week: string, slotId: string, cook: string) =>
+    request<MealCook>('PUT', `/meals/${week}/cooks/${enc(slotId)}`, { cook }),
+  unassignCook: (week: string, slotId: string) => request<void>('DELETE', `/meals/${week}/cooks/${enc(slotId)}`),
 
   groceryWeek: (week: string) => request<GroceryWeek>('GET', `/grocery/${week}`),
   addExtra: (week: string, input: ExtraItemInput) => request<ExtraItem>('POST', `/grocery/${week}/extras`, input),

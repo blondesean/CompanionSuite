@@ -8,6 +8,7 @@ import type {
   GroceryWeek,
   HouseholdSettings,
   ImportantDate,
+  MealCook,
   MealLayout,
   MealPlan,
   Recipe,
@@ -215,6 +216,43 @@ describe('meals', () => {
     expect(plan.slots).not.toHaveProperty('lunch');
     expect(plan.scale[protein.id]).toBe(2);
     expect(await ok<Summary>('GET', '/summary?week=2026-11-02')).toMatchObject({ mealsPlanned: 2, mealsTotal: 4 });
+  });
+
+  it('lets either person say who’s making each meal and component', async () => {
+    const chili = await ok<Recipe>('POST', '/recipes', { name: 'Chili', ingredients: [] });
+    const layout = await ok<MealLayout>('PUT', '/meal-layout', {
+      meals: [
+        { id: 'lunch', name: 'Lunch', components: [] },
+        { id: 'dinner', name: 'Dinner', components: [{ id: 'protein', name: 'Protein' }, { id: 'carb', name: 'Carb' }] },
+      ],
+    });
+    expect(layout.meals).toHaveLength(2);
+    expect((await ok<MealPlan>('GET', '/meals/2026-11-02')).cooks).toEqual({});
+
+    // Before any recipe is picked, and on a component.
+    const cook = await ok<MealCook>('PUT', '/meals/2026-11-02/cooks/dinner', { cook: 'sean' }, PARTNER);
+    expect(cook).toMatchObject({ week: '2026-11-02', slotId: 'dinner', cook: 'sean', assignedBy: 'partner' });
+    await ok('PUT', '/meals/2026-11-02/cooks/protein', { cook: 'partner' });
+    expect((await ok<MealPlan>('GET', '/meals/2026-11-02', undefined, PARTNER)).cooks).toEqual({
+      dinner: 'sean',
+      protein: 'partner',
+    });
+
+    // Picking recipes keeps the cooks; changing a cook only touches that week.
+    const plan = await ok<MealPlan>('PUT', '/meals/2026-11-02', { slots: { lunch: chili.id } });
+    expect(plan.cooks).toEqual({ dinner: 'sean', protein: 'partner' });
+    await ok('PUT', '/meals/2026-11-02/cooks/dinner', { cook: 'partner' });
+    expect((await ok<MealPlan>('GET', '/meals/2026-11-02')).cooks.dinner).toBe('partner');
+    expect((await ok<MealPlan>('GET', '/meals/2026-11-09')).cooks).toEqual({});
+
+    // Clearing, and meals removed from the layout drop out.
+    await ok('DELETE', '/meals/2026-11-02/cooks/dinner');
+    await ok('PUT', '/meal-layout', { meals: [{ id: 'lunch', name: 'Lunch', components: [] }] });
+    expect((await ok<MealPlan>('GET', '/meals/2026-11-02')).cooks).toEqual({});
+
+    expect((await call('PUT', '/meals/2026-11-02/cooks/lunch', { cook: 'stranger' })).status).toBe(400);
+    expect((await call('PUT', '/meals/2026-11-02/cooks/protein', { cook: 'sean' })).status).toBe(404);
+    expect((await call('PUT', '/meals/2026-11-03/cooks/lunch', { cook: 'sean' })).status).toBe(400);
   });
 
   it('validates meal layouts', async () => {

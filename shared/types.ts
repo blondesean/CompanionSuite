@@ -130,10 +130,25 @@ export const SCALE_MIN = 0.5;
 export const SCALE_MAX = 5;
 export const SCALE_STEP = 0.5;
 
+/** Who's making each core meal or component this week: slot id → member id. */
+export type MealCooks = Record<string, string>;
+
+/** One person signed up to make one core meal or component in one week. */
+export interface MealCook {
+  /** Monday (YYYY-MM-DD) key of the week. */
+  week: string;
+  slotId: string;
+  cook: string;
+  assignedBy: string;
+  assignedAt: string;
+}
+
 export interface MealPlan {
   week: string;
   slots: MealSlots;
   scale: MealScale;
+  /** Only slots someone has signed up for; saved separately from the recipes. */
+  cooks: MealCooks;
   updatedAt: string | null;
   updatedBy: string | null;
 }

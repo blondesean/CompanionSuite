@@ -27,6 +27,8 @@ import {
   type ImportantDate,
   type HouseholdSettings,
   type ImportantDateInput,
+  type MealCook,
+  type MealCooks,
   type MealLayout,
   type MealPlan,
   type MealScale,
@@ -355,19 +357,29 @@ router.on('PUT', '/meal-layout', async ({ body, deps }) => {
 
 // ---------- meal plans ----------
 
+/** What's saved under MEALPLAN. Cooks live in their own items (see below). */
+type SavedPlan = Omit<MealPlan, 'cooks'>;
+
 /**
  * Loads a week's plan with a value for every slot in the layout. Slots with
  * nothing saved are unplanned at 1×; slots no longer in the layout are left out.
  */
 async function loadPlan(deps: Deps, week: string, layout: MealLayout): Promise<MealPlan> {
-  const saved = await deps.store.get<MealPlan>('MEALPLAN', week);
+  const [saved, cookItems] = await Promise.all([
+    deps.store.get<SavedPlan>('MEALPLAN', week),
+    deps.store.query<MealCook>('MEALCOOK', { beginsWith: `${week}#` }),
+  ]);
+  const savedCooks = new Map(cookItems.map((c) => [c.slotId, c.cook]));
   const slots: MealSlots = {};
   const scale: MealScale = {};
+  const cooks: MealCooks = {};
   for (const { id } of mealSlots(layout)) {
     slots[id] = saved?.slots?.[id] ?? null;
     scale[id] = saved?.scale?.[id] ?? 1;
+    const cook = savedCooks.get(id);
+    if (cook) cooks[id] = cook;
   }
-  return { week, slots, scale, updatedAt: saved?.updatedAt ?? null, updatedBy: saved?.updatedBy ?? null };
+  return { week, slots, scale, cooks, updatedAt: saved?.updatedAt ?? null, updatedBy: saved?.updatedBy ?? null };
 }
 
 router.on('GET', '/meals/:week', async ({ params, deps }) =>
@@ -404,9 +416,30 @@ router.on('PUT', '/meals/:week', async ({ params, body, user, deps }) => {
     else if (slots[slot.id] === previous.slots[slot.id]) scale[slot.id] = previous.scale[slot.id];
   }
 
-  const plan: MealPlan = { week, slots, scale, updatedAt: deps.now().toISOString(), updatedBy: user.id };
+  const plan: SavedPlan = { week, slots, scale, updatedAt: deps.now().toISOString(), updatedBy: user.id };
   await deps.store.put('MEALPLAN', week, plan);
-  return plan;
+  return { ...plan, cooks: previous.cooks } satisfies MealPlan;
+});
+
+// Cooks say who's making a core meal or component that week, with or without
+// a recipe picked. Either person can set or change them. Each is its own
+// MEALCOOK item, sk `${week}#${slotId}`, so it never races with recipe edits.
+
+router.on('PUT', '/meals/:week/cooks/:slot', async ({ params, body, user, deps }) => {
+  const week = weekParam(params.week);
+  const slotId = params.slot;
+  if (!mealSlots(await loadLayout(deps)).some((s) => s.id === slotId)) throw notFound('Meal');
+  const { cook } = asObject(body);
+  if (typeof cook !== 'string' || !(await memberIds(deps)).has(cook)) {
+    throw badRequest('cook must be a household member');
+  }
+  const item: MealCook = { week, slotId, cook, assignedBy: user.id, assignedAt: deps.now().toISOString() };
+  await deps.store.put('MEALCOOK', `${week}#${slotId}`, item);
+  return item;
+});
+
+router.on('DELETE', '/meals/:week/cooks/:slot', async ({ params, deps }) => {
+  await deps.store.delete('MEALCOOK', `${weekParam(params.week)}#${params.slot}`);
 });
 
 // ---------- grocery: à la carte items and shopping marks ----------

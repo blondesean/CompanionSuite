@@ -448,7 +448,9 @@ select {
   color: var(--text);
   cursor: pointer;
 }
-.slot-main:active { opacity: 0.6; }
+button.slot-main:active { opacity: 0.6; }
+div.slot-main { cursor: default; }
+.cook-name { font-weight: 650; }
 .slot-value { font-weight: 600; overflow-wrap: anywhere; }
 .slot-row.no-recipe .slot-value { color: var(--muted); font-weight: 500; }
 .slot-row.unplanned .meal-icon { opacity: 0.45; filter: grayscale(0.6); }
