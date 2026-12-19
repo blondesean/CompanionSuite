@@ -348,6 +348,11 @@ select {
 .who-btn-filled { color: #fff; }
 .who { display: inline-flex; align-items: center; gap: 6px; }
 
+/* Chores: name and buttons on top, details wrapped on a full-width line below,
+   lined up with the name (26px check/dot + 12px gap). */
+.chore-row-split { flex-wrap: wrap; row-gap: 2px; }
+.chore-details { flex-basis: 100%; padding-left: 38px; font-size: 13px; color: var(--muted); line-height: 1.35; }
+
 /* Chores: assign mode */
 .assign-summary { display: flex; flex-direction: column; gap: 8px; }
 .assign-empty { width: 26px; height: 26px; border-radius: 50%; border: 2px dashed var(--border); flex-shrink: 0; }

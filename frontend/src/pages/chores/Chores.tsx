@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, Outlet } from 'react-router';
 import { cadenceLabel } from '../../../../shared/chores';
 import type { ChoreWeek, ChoreWeekEntry } from '../../../../shared/types';
-import { formatDay } from '../../../../shared/weeks';
+import { addWeeks, formatDay } from '../../../../shared/weeks';
 import { api } from '../../api';
 import { Empty, ErrorNote, Loading, MemberDot, PageHeader, Tabs, useMembers, WeekNav } from '../../components/ui';
 import { useWeekParam, useWeeks } from '../../hooks';
@@ -198,9 +198,11 @@ function ChoreRow({
   onAssign(to: string | null): void;
 }) {
   const { members, name, color } = useMembers();
+  const weeks = useWeeks();
   const { chore, completion, assignment, last } = entry;
   const assignee = assignment?.assignedTo ?? null;
-  const lastText = last ? `Last time: ${name(last.completedBy)}` : 'First time';
+  const lastWhen = last && (last.week === addWeeks(weeks.current, -1) ? 'last week' : `the week of ${formatDay(weeks.firstDay(last.week))}`);
+  const lastText = last ? `Last done by ${name(last.completedBy)} ${lastWhen}` : 'First time';
   const cadence = chore.cadenceWeeks > 1 ? ` · ${cadenceLabel(chore.cadenceWeeks)}` : '';
 
   if (completion) {
@@ -225,9 +227,11 @@ function ChoreRow({
     );
   }
 
+  // The details get their own full-width line under the name and buttons, so
+  // "last done by" never gets cut off on a phone.
   if (mode === 'assign') {
     return (
-      <li className="row-item chore-row">
+      <li className="row-item chore-row chore-row-split">
         {assignee ? (
           <MemberDot member={members.find((m) => m.id === assignee)} color={color(assignee)} />
         ) : (
@@ -235,10 +239,6 @@ function ChoreRow({
         )}
         <div className="row-main">
           <span className="row-title">{chore.name}</span>
-          <span className="row-meta">
-            {assignee ? `${name(assignee)}’s doing it` : `Not assigned · ${lastText}`}
-            {cadence}
-          </span>
         </div>
         <div className="row-actions" aria-label="Who’s doing it?">
           {members.map((m) => {
@@ -257,19 +257,19 @@ function ChoreRow({
             );
           })}
         </div>
+        <span className="chore-details">
+          {assignee ? `${name(assignee)}’s doing it` : 'Not assigned'} · {lastText}
+          {cadence}
+        </span>
       </li>
     );
   }
 
   return (
-    <li className="row-item chore-row">
+    <li className="row-item chore-row chore-row-split">
       <span className="check" aria-hidden="true" />
       <div className="row-main">
         <span className="row-title">{chore.name}</span>
-        <span className="row-meta">
-          {assignee ? `${name(assignee)}’s turn · ${lastText}` : lastText}
-          {cadence}
-        </span>
       </div>
       <div className="row-actions" aria-label="Who did it?">
         {members.map((m) => {
@@ -287,6 +287,10 @@ function ChoreRow({
           );
         })}
       </div>
+      <span className="chore-details">
+        {assignee ? `${name(assignee)}’s turn · ${lastText}` : lastText}
+        {cadence}
+      </span>
     </li>
   );
 }
